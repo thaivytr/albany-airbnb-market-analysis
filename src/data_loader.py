@@ -1,4 +1,5 @@
-#
+# provides a reusable load_data() function to ensure consistent 
+# data loading across the project
 import pandas as pd
 from pathlib import Path
 
