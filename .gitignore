@@ -1,6 +1,18 @@
-#Ignore generated SQLite databases
+# Local assets and generated analysis
+dataset/
+reports/
 *.db
-
-#Ignore Python cache
-__pycache__/
-*.pyc
+*.db-*
+*.sqlite*
+# Development environment
+.venv/
+venv/
+**/__pycache__/
+*.py[cod]
+.pytest_cache/
+.ipynb_checkpoints/
+.vscode/
+.idea/
+.streamlit/secrets.toml
+.env
+.DS_Store

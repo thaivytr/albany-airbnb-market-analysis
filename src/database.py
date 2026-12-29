@@ -1,120 +1,103 @@
+"""Build and validate the SQLite copy of the cleaned Albany snapshot."""
+
 import sqlite3
+from contextlib import closing
 from pathlib import Path
+from tempfile import TemporaryDirectory
+
 import pandas as pd
 
 
+# Create parent tables first so SQLite can enforce each foreign key on insert.
+SCHEMA = {
+    "neighbourhoods": """CREATE TABLE neighbourhoods (
+        neighbourhood TEXT PRIMARY KEY NOT NULL
+    )""",
+    "listings": """CREATE TABLE listings (
+        id INTEGER PRIMARY KEY,
+        host_id INTEGER,
+        neighbourhood_cleansed TEXT NOT NULL REFERENCES neighbourhoods(neighbourhood),
+        room_type TEXT NOT NULL,
+        price REAL CHECK (price IS NULL OR price > 0),
+        accommodates INTEGER,
+        minimum_nights INTEGER,
+        number_of_reviews INTEGER,
+        review_scores_rating REAL CHECK (review_scores_rating BETWEEN 1 AND 5),
+        availability_365 INTEGER CHECK (availability_365 BETWEEN 0 AND 365),
+        is_extreme_price INTEGER NOT NULL CHECK (is_extreme_price IN (0, 1))
+    )""",
+    "reviews": """CREATE TABLE reviews (
+        review_id INTEGER PRIMARY KEY,
+        listing_id INTEGER NOT NULL REFERENCES listings(id),
+        date TEXT NOT NULL
+    )""",
+}
 
 
-def ensure_database(db_path, listings, reviews, neighbourhoods):
-    #Create the database folder if needed
-    db_path = Path(db_path)
-    db_path.parent.mkdir(parents=True, exist_ok=True)
+def _source_tables(listings, reviews, neighbourhoods):
+    """Align columns and primary-key order with the schema for exact comparisons."""
+    columns = [
+        "id", "host_id", "neighbourhood_cleansed", "room_type", "price",
+        "accommodates", "minimum_nights", "number_of_reviews",
+        "review_scores_rating", "availability_365", "is_extreme_price",
+    ]
+    homes = listings[columns].sort_values("id")
+    homes["is_extreme_price"] = homes["is_extreme_price"].astype(int)
 
-    is_new = not db_path.exists()  #check whether the database exists
+    # Repeated listing-date pairs each need their own key in this snapshot.
+    feedback = reviews[["listing_id", "date"]].copy()
+    feedback.insert(0, "review_id", range(1, len(feedback) + 1))
+    feedback["date"] = pd.to_datetime(feedback["date"]).dt.strftime("%Y-%m-%d")
 
-    conn = sqlite3.connect(db_path)
+    return {
+        "neighbourhoods": neighbourhoods[["neighbourhood"]].sort_values("neighbourhood"),
+        "listings": homes,
+        "reviews": feedback,
+    }
 
-    try:
-        conn.execute("PRAGMA foreign_keys = ON")  #enforce foreign key constraints
 
-        if is_new:
-            #create the same relational schema as Notebook 04
-            conn.executescript("""
-            CREATE TABLE neighbourhoods (
-                neighbourhood TEXT PRIMARY KEY
-            );
+def _matches_snapshot(conn, tables):
+    schema = dict(conn.execute("SELECT name, sql FROM sqlite_master WHERE type = 'table'"))
+    if schema != SCHEMA or conn.execute("PRAGMA integrity_check").fetchone() != ("ok",):
+        return False
+    if conn.execute("PRAGMA foreign_key_check").fetchone():
+        return False
 
-            CREATE TABLE listings (
-                id INTEGER PRIMARY KEY,
-                host_id INTEGER,
-                neighbourhood_cleansed TEXT NOT NULL,
-                room_type TEXT NOT NULL,
-                price REAL CHECK (price IS NULL OR price > 0),
-                accommodates INTEGER,
-                minimum_nights INTEGER,
-                number_of_reviews INTEGER,
-                review_scores_rating REAL
-                    CHECK (review_scores_rating IS NULL
-                           OR review_scores_rating BETWEEN 1 AND 5),
-                availability_365 INTEGER
-                    CHECK (availability_365 BETWEEN 0 AND 365),
-                is_extreme_price INTEGER NOT NULL
-                    CHECK (is_extreme_price IN (0, 1)),
+    # This snapshot is small enough to compare every value, including exact IDs.
+    for name, frame in tables.items():
+        expected = frame.astype(object).where(frame.notna(), None)
+        stored = conn.execute(f"SELECT * FROM {name} ORDER BY 1").fetchall()
+        if stored != list(expected.itertuples(index=False, name=None)):
+            return False
+    return True
 
-                FOREIGN KEY (neighbourhood_cleansed)
-                    REFERENCES neighbourhoods(neighbourhood)
-            );
 
-            CREATE TABLE reviews (
-                review_id INTEGER PRIMARY KEY,
-                listing_id INTEGER NOT NULL,
-                date TEXT NOT NULL,
+def ensure_database(db_path, listings, reviews, neighbourhoods, *, force=False):
+    """Return (table counts, rebuilt). Replace the local cache only after validation."""
+    path = Path(db_path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tables = _source_tables(listings, reviews, neighbourhoods)
+    counts = {name: len(frame) for name, frame in tables.items()}
 
-                FOREIGN KEY (listing_id)
-                    REFERENCES listings(id)
-            );
-            """)
+    if path.exists() and not force:
+        try:
+            with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True)) as conn:
+                if _matches_snapshot(conn, tables):
+                    return counts, False
+        except sqlite3.DatabaseError as error:
+            # Rebuild corrupt files, but propagate access errors such as a locked file.
+            if error.sqlite_errorcode not in (sqlite3.SQLITE_CORRUPT, sqlite3.SQLITE_NOTADB):
+                raise
 
-            #insert neighbourhoods first (parent table)
-            neighbourhoods[["neighbourhood"]].to_sql(
-                "neighbourhoods", conn,
-                if_exists="append", index=False
-            )
-
-            #select columns matching the SQL schema
-            listing_columns = [
-                "id", "host_id", "neighbourhood_cleansed",
-                "room_type", "price", "accommodates",
-                "minimum_nights", "number_of_reviews",
-                "review_scores_rating", "availability_365",
-                "is_extreme_price"
-            ]
-
-            sql_listings = listings[listing_columns].copy()
-            sql_listings["is_extreme_price"] = (
-                sql_listings["is_extreme_price"].astype(int)  #convert Boolean to 0/1
-            )
-
-            #Insert listings after neighbourhoods
-            sql_listings.to_sql(
-                "listings", conn,
-                if_exists="append", index=False
-            )
-
-            #Prepare review dates for SQLite
-            sql_reviews = reviews[["listing_id", "date"]].copy()
-            sql_reviews["date"] = pd.to_datetime(
-                sql_reviews["date"]
-            ).dt.strftime("%Y-%m-%d")  #convert dates to ISO strings
-
-            #Insert reviews after listings
-            sql_reviews.to_sql(
-                "reviews", conn,
-                if_exists="append", index=False
-            )
-
-        #Verify the expected database dimensions
-        expected = {
-            "neighbourhoods": len(neighbourhoods),
-            "listings": len(listings),
-            "reviews": len(reviews)
-        }
-
-        actual = {}
-
-        for table in expected:
-            actual[table] = conn.execute(
-                f"SELECT COUNT(*) FROM {table}"
-            ).fetchone()[0]  #Count records in each SQL table
-
-        if actual != expected:
-            raise ValueError("Database row counts do not match the source data.")
-
-        #Check relational integrity
-        if conn.execute("PRAGMA foreign_key_check").fetchall():
-            raise ValueError("Foreign key validation failed.")
-
-        return actual, is_new  #Return counts and creation status
-
-    finally:
-        conn.close()  #Always close the SQLite connection
+    # A sibling directory keeps replacement on the same drive, including on Windows.
+    with TemporaryDirectory(dir=path.parent) as temp:
+        candidate = Path(temp) / path.name
+        with closing(sqlite3.connect(candidate)) as conn:
+            conn.execute("PRAGMA foreign_keys = ON")
+            for name, frame in tables.items():
+                conn.execute(SCHEMA[name])
+                frame.to_sql(name, conn, if_exists="append", index=False)
+            if not _matches_snapshot(conn, tables):
+                raise ValueError("The rebuilt SQLite database does not match the cleaned snapshot.")
+        candidate.replace(path)
+    return counts, True

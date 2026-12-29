@@ -1,66 +1,37 @@
+"""Compare nightly prices with the full-market median for each room type."""
+
 import pandas as pd
 
 
 def classify_price(price, typical_price, is_extreme, tolerance=0.20):
-    #Classify the price of a single listing
-
-    if pd.isna(price):  #check if the price is missing
+    """Both endpoints of the typical price interval are inclusive."""
+    if pd.isna(price):
         return "Missing price"
-
-    elif is_extreme:  #check the existing extreme-price flag
+    if is_extreme:
         return "Extreme price"
-
-    elif pd.isna(typical_price):  #check if a reference median exists
+    if pd.isna(typical_price):
         return "Insufficient data"
 
-    elif price < typical_price * (1 - tolerance):  #below 80% of median
+    # Round off binary floating-point noise without rounding to whole cents.
+    lower = round(typical_price * (1 - tolerance), 8)
+    upper = round(typical_price * (1 + tolerance), 8)
+    if price < lower:
         return "Below typical"
-
-    elif price > typical_price * (1 + tolerance):  #above 120% of median
+    if price > upper:
         return "Above typical"
-
-    else:
-        return "Around typical"
+    return "Around typical"
 
 
 def add_price_segments(listings, tolerance=0.20, min_group_size=5):
-    #Create a copy to protect the original DataFrame
+    """Classify once, before filtering, so a listing keeps its market benchmark."""
     df = listings.copy()
+    regular = df["price"].notna() & ~df["is_extreme_price"]
+    stats = df.loc[regular].groupby("room_type")["price"].agg(["count", "median"])
+    benchmarks = stats.loc[stats["count"] >= min_group_size, "median"]
+    reference = df["room_type"].map(benchmarks)
 
-    #Select valid prices without flagged extreme values
-    reference_data = df.loc[
-        df["price"].notna() & ~df["is_extreme_price"]
+    df["price_segment"] = [
+        classify_price(price, typical, extreme, tolerance)
+        for price, typical, extreme in zip(df["price"], reference, df["is_extreme_price"])
     ]
-
-    #Calculate median prices and counts by room type
-    room_stats = (
-        reference_data.groupby("room_type")["price"]
-        .agg(["count", "median"])
-    )
-
-    #Keep reference medians for room types with enough data
-    typical_prices = room_stats.loc[
-        room_stats["count"] >= min_group_size, "median"
-    ].to_dict()  #map each room type to median
-
-    #Store the classification for each listing
-    segments = []
-
-    for _, row in df.iterrows():  #process one listing at a time
-        typical_price = typical_prices.get(
-            row["room_type"], None  #use None if the room type is unavailable
-        )
-
-        segment = classify_price(
-            row["price"],
-            typical_price,
-            row["is_extreme_price"],
-            tolerance
-        )
-
-        segments.append(segment)  #add the result to the list
-
-    #Add a new business category column
-    df["price_segment"] = segments
-
     return df
