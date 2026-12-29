@@ -1,39 +1,60 @@
-# Python&SQL Project
-
-## Albany Airbnb Market Analysis
+# Python&SQL Project - Albany Airbnb Market Analysis
 
 **Author** Thai Vy Tran · University of Warsaw · Faculty of Economic Sciences  
-MSc Data Science and Business Analytics · Python and SQL · Individual project  
 
 **Instructor** Dr Ewa Weychert
 
 What should a host in Albany, New York, use as a starting point for a nightly rate? This project compares asking prices across neighbourhoods and room types, then examines capacity, calendar availability and guest feedback. The analysis covers 500 listings and 30,251 review records across 15 wards.
 
-**Public dashboard** - Pending deployment and verification. The local dashboard and standalone report use the same data and functions.
+**[Streamlit dashboard](https://albany-airbnb-market-analysis.streamlit.app/)**
+
+The dashboard and standalone report use the same data and calculations.
 
 ## Run locally
 
-Use Python 3.12. Open the folder containing `App.py` in VS Code. In a PowerShell terminal, run the following commands. Calling the virtual environment's interpreter directly works without activating it.
+Run the commands below in **VS Code’s integrated terminal**.
 
-~~~powershell
+1. Extract the ZIP file if needed.
+2. In VS Code, choose **File → Open Folder** and open the folder containing `App.py`, `run_analysis.py` and `requirements.txt`.
+3. Choose **Terminal → New Terminal**. Use either **PowerShell** or **Git Bash** and run each command in order from the project folder.
+
+### Set up the environment
+
+Check that `python --version` reports **Python 3.12.x**. The commands use the virtual environment directly without activating it.
+
+~~~sh
 python --version
 python -m venv .venv
-.\.venv\Scripts\python.exe -m pip install -r requirements.txt
-.\.venv\Scripts\python.exe run_analysis.py
-.\.venv\Scripts\python.exe -m test.validate_dashboard
-.\.venv\Scripts\python.exe -m streamlit run App.py
+./.venv/Scripts/python.exe -m pip install -r requirements.txt
+./.venv/Scripts/python.exe -m pip check
 ~~~
 
-Open the local address printed by Streamlit. Stop the server with Ctrl+C. The dashboard can also run immediately after installation. It automatically prepares the data and verifies SQLite. No notebook server is required.
+Internet access is needed to install packages and download the [source files](#fixed-data-release). The report and dashboard both prepare the data, verify the SQLite database and reuse valid local files. The project folder must be writable.
 
-| Task | Result |
+### Generate the report and run the tests
+
+~~~sh
+./.venv/Scripts/python.exe run_analysis.py
+./.venv/Scripts/python.exe -m test.validate_dashboard
+~~~
+
+In VS Code, open `reports/analysis.md` and press **Ctrl+Shift+V** to preview the tables and 10 Matplotlib figures. The test suite should report `Ran 21 tests` followed by `OK`.
+
+### Launch the dashboard
+
+~~~sh
+./.venv/Scripts/python.exe -m streamlit run App.py
+~~~
+
+Open the **Local URL** shown in the VS Code terminal. Press **Ctrl+C** in the terminal to stop the server. You can also launch the dashboard immediately after setup, before generating the report.
+
+### Optional commands
+
+| Task | Command in the VS Code terminal |
 |---|---|
-| `run_analysis.py` | Checks the database and writes `reports/analysis.md` with ten PNG figures. Open the Markdown preview in VS Code with Ctrl+Shift+V. |
-| `run_analysis.py --db-only` | Creates or validates `dataset/processed/albany_airbnb.db` without generating figures. |
-| `run_analysis.py --rebuild --db-only` | Replaces the database after checking a new build. Reuses valid cached inputs. |
-| `-m test.validate_dashboard` | Runs the complete test suite. Data and SQL tests also run independently via `-m unittest test.test_data test.test_sql`. |
-
-Prefix each task with `.\.venv\Scripts\python.exe`. Only the initial package installation and missing source files need an internet connection.
+| Create or verify the database without generating figures | `./.venv/Scripts/python.exe run_analysis.py --db-only` |
+| Rebuild the database and validate the replacement | `./.venv/Scripts/python.exe run_analysis.py --rebuild --db-only` |
+| Run only the data and SQL tests | `./.venv/Scripts/python.exe -m unittest test.test_data test.test_sql` |
 
 ## Fixed data release
 
@@ -105,3 +126,6 @@ For a first read, follow the questions above into `reports/analysis.md` after ru
 | `requirements.txt`, `.streamlit/config.toml`, `.gitignore` | Tested package versions, dashboard theme and exclusions |
 
 For Streamlit Community Cloud, use `App.py` at the repository root with Python 3.12 and the listed requirements. The host needs write access to the project cache and access to the three fixed URLs on a fresh instance. Generated files under `dataset/` and `reports/` are excluded from the source archive.
+
+
+Thank you for reading!
